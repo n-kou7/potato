@@ -15,15 +15,10 @@ button{font:inherit;font-weight:750;color:inherit;cursor:pointer;touch-action:ma
 button:focus-visible{outline:3px solid #483a92;outline-offset:3px}
 button:disabled{opacity:.35;cursor:default}
 ol{list-style:none;padding:0;margin:0;display:grid;gap:8px}
-.row{display:grid;grid-template-columns:minmax(0,1fr) auto auto 68px;gap:12px;align-items:center;min-height:clamp(62px,10vh,84px);padding:6px 12px;border:2px solid #ead9bf;border-radius:18px;background:#fffdf7;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
-.row.dragging{position:relative;z-index:1;box-shadow:0 8px 24px #34231e38;cursor:grabbing;pointer-events:none}
-.row.drop-before{box-shadow:0 -4px #49317d}
-.row.drop-after{box-shadow:0 4px #49317d}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto 68px;gap:12px;align-items:center;min-height:clamp(62px,10vh,84px);padding:6px 12px;border:2px solid #ead9bf;border-radius:18px;background:#fffdf7;cursor:pointer}
 .row.selected{border-color:#bc7519}
 .row.wrong{background:#ffd9d6;border-color:#c13430}
 .product{text-align:left;background:transparent;padding:4px;font-size:clamp(16px,2.9vw,28px)}
-.pictures{display:grid;grid-template-columns:repeat(10,1em);gap:.16em;font-size:clamp(16px,2.8vw,29px);line-height:1.15}
-@media(max-width:850px){.pictures{grid-template-columns:repeat(5,1em)}}
 .quantity{width:68px;border:2px dashed #936328;background:#fff8e9;font-size:24px;padding:0}
 .arrows{display:flex;gap:6px}
 .arrows button{width:44px;padding:0;font-size:24px}
@@ -38,12 +33,15 @@ dialog::backdrop{background:#34231e85}
 h2{margin:0 0 14px}
 #numbers{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:14px}
 #numbers button{min-height:54px;font-size:24px;padding:0}
-@media(max-width:480px){.row{gap:5px;padding:4px 8px;grid-template-columns:minmax(0,1fr) auto 48px}.quantity{width:48px}.arrows{gap:2px}.arrows button{width:36px}.pictures{grid-column:1/-1;grid-row:2;grid-template-columns:repeat(10,1em);padding:0 4px 4px}}
+@media(max-width:480px){.row{gap:5px;padding:4px 8px;grid-template-columns:minmax(0,1fr) auto 48px}.quantity{width:48px}.arrows{gap:2px}.arrows button{width:36px}}
+.setting-row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:8px 0;font-weight:700}
+.setting-row select{font:inherit;min-height:44px;min-width:78px}
+#settings form>div:last-child{margin-top:16px}
 </style>
 </head>
 <body>
 <main>
-<header><h1>かぞえてみよう</h1><button id="next" type="button">じゅんばん</button></header>
+<header><h1>かぞえてみよう</h1><div><button id="setup" type="button">正解設定</button> <button id="next" type="button">じゅんばん</button></div></header>
 <p>いくつあるかかぞえてみよう</p>
 <ol id="items" aria-label="商品の並び順"></ol>
 <footer><output id="result" aria-live="polite"></output><button id="check" type="button">こたえ</button></footer>
@@ -52,21 +50,28 @@ h2{margin:0 0 14px}
 <h2 id="pickerTitle"></h2><div id="numbers"></div>
 <form method="dialog"><button>とじる</button></form>
 </dialog>
+<dialog id="settings" aria-labelledby="settingsTitle">
+<h2 id="settingsTitle">正解設定</h2>
+<p>表にある商品の数を選んでください。</p>
+<form id="settingsForm" method="dialog">
+<div id="targets"></div>
+<div><button type="submit">保存</button> <button id="cancelSetup" type="button">閉じる</button></div>
+</form>
+</dialog>
 <script>
 'use strict';
 const MAX_COUNT = 15;
 const products = [
-  {name:'ポテト', icon:'🍟'}, {name:'チキン', icon:'🍗'},
-  {name:'アップルジュース', icon:'🧃'}, {name:'フライドチキン', icon:'🍗'},
-  {name:'クリームソーダ', icon:'🍨'}
+  {name:'ポテト'}, {name:'チキン'},
+  {name:'アップルジュース'}, {name:'フライドチキン'},
+  {name:'クリームソーダ'}
 ];
 const get = id => document.getElementById(id);
 const items = get('items');
 const result = get('result');
 const picker = get('picker');
 let rows, quantities, selected, picking, checked;
-let drag = null;
-let ignorePointerClick = false;
+const settings = get('settings');
 
 function shuffled(values) {
   const copy = values.slice();
@@ -80,7 +85,7 @@ function shuffled(values) {
 function newRound() {
   rows = shuffled(products);
   quantities = new Map();
-  for (const product of products) quantities.set(product, {target:Math.floor(Math.random() * MAX_COUNT) + 1, entered:null});
+  for (const product of products) quantities.set(product, {target:null, entered:null});
   selected = null;
   checked = false;
   render();
@@ -100,7 +105,6 @@ function render(focusProduct, focusClass) {
     const incorrect = checked && !isRight(product);
     return `<li class="row${active ? ' selected' : ''}${incorrect ? ' wrong' : ''}" data-index="${index}">
       <button class="product" type="button" aria-expanded="${active}">${product.name}</button>
-      <div class="pictures" role="img" aria-label="${product.name}が${quantities.get(product).target}こ">${("<span>" + product.icon + "</span>").repeat(quantities.get(product).target)}</div>
       <div class="arrows" ${active ? '' : 'hidden'}>
         <button class="up" type="button" aria-label="ひとつ上へ" ${index === 0 ? 'disabled' : ''}>↑</button>
         <button class="down" type="button" aria-label="ひとつ下へ" ${index === rows.length - 1 ? 'disabled' : ''}>↓</button>
@@ -115,70 +119,13 @@ function render(focusProduct, focusClass) {
   }
 }
 
-items.addEventListener('pointerdown', event => {
-  if (!event.isPrimary || event.button !== 0 || drag) return;
-  ignorePointerClick = false;
-  const row = event.target.closest('.row');
-  if (!row || event.target.closest('.quantity, .arrows')) return;
-  const index = Number(row.dataset.index);
-  drag = {id:event.pointerId, row, index, target:index, startY:event.clientY, active:false,
-    centers:Array.from(items.children, child => {
-      const bounds = child.getBoundingClientRect();
-      return bounds.top + bounds.height / 2;
-    })};
-});
-
-window.addEventListener('pointermove', event => {
-  if (!drag || event.pointerId !== drag.id) return;
-  const distance = event.clientY - drag.startY;
-  if (!drag.active && Math.abs(distance) < 8) return;
-  if (!drag.active) {
-    items.setPointerCapture(drag.id);
-    drag.row.classList.add('dragging');
-    drag.active = true;
-  }
-  let target = drag.index;
-  const center = drag.centers[drag.index] + distance;
-  while (target > 0 && center < drag.centers[target - 1]) target--;
-  while (target < rows.length - 1 && center > drag.centers[target + 1]) target++;
-  items.children[drag.target].classList.remove('drop-before', 'drop-after');
-  drag.target = target;
-  if (target !== drag.index) {
-    items.children[target].classList.add(target < drag.index ? 'drop-before' : 'drop-after');
-  }
-  drag.row.style.transform = 'translateY(' + distance + 'px)';
-});
-
-function finishDrag(event) {
-  if (!drag || event.pointerId !== drag.id) return;
-  const {row, index, target, active} = drag;
-  drag = null;
-  if (!active) return;
-  row.classList.remove('dragging');
-  row.style.transform = '';
-  items.children[target].classList.remove('drop-before', 'drop-after');
-  ignorePointerClick = true;
-  if (event.type !== 'pointerup' || index === target) return;
-  const [product] = rows.splice(index, 1);
-  rows.splice(target, 0, product);
-  checked = false;
-  render();
-}
-
-window.addEventListener('pointerup', finishDrag);
-window.addEventListener('pointercancel', finishDrag);
-items.addEventListener('lostpointercapture', finishDrag);
-
 items.addEventListener('click', event => {
-  if (ignorePointerClick && event.detail > 0) {
-    ignorePointerClick = false;
-    return;
-  }
+  const row = event.target.closest('.row');
+  if (!row) return;
   const button = event.target.closest('button');
-  if (!button) return;
-  const index = Number(button.closest('li').dataset.index);
+  const index = Number(row.dataset.index);
   const product = rows[index];
-  const action = button.className;
+  const action = button ? button.className : 'product';
   if (action === 'quantity') {
     picking = product;
     get('pickerTitle').textContent = product.name + 'の かず';
@@ -216,7 +163,31 @@ get('next').addEventListener('click', () => {
   selected = null;
   render();
 });
+get('setup').addEventListener('click', openSettings);
+get('cancelSetup').addEventListener('click', () => settings.close());
+get('settingsForm').addEventListener('submit', () => {
+  products.forEach((product, index) => {
+    quantities.get(product).target = Number(get('target-' + index).value);
+  });
+  checked = false;
+  render();
+});
+function openSettings() {
+  get('targets').innerHTML = products.map((product, index) => {
+    const target = quantities.get(product).target;
+    const options = Array.from({length:MAX_COUNT}, (_, i) => {
+      const number = i + 1;
+      return `<option value="${number}" ${target === number ? 'selected' : ''}>${number}</option>`;
+    }).join('');
+    return `<label class="setting-row">${product.name}<select id="target-${index}" required><option value="">—</option>${options}</select></label>`;
+  }).join('');
+  settings.showModal();
+}
 get('check').addEventListener('click', () => {
+  if (products.some(product => quantities.get(product).target === null)) {
+    openSettings();
+    return;
+  }
   checked = true;
   render();
 });
